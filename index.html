@@ -187,12 +187,12 @@
     allowfullscreen
   ></iframe>
 
-  <!-- Convite nativo de instalação (Android / Chrome / Edge) -->
+  <!-- Convite nativo de instalação (PC Chrome/Edge e Android) -->
   <div id="androidInstallBanner" class="install-banner" role="dialog">
     <img src="./icon-192.png" alt="LMC" />
     <div class="install-text">
       <strong>Instalar LMC Gestão</strong>
-      Acesse como aplicativo direto da tela inicial.
+      Toque em <b>Instalar</b> para usar como aplicativo no PC ou celular.
     </div>
     <div class="install-actions">
       <button type="button" id="btnInstallNow" class="btn-install">Instalar</button>
@@ -241,34 +241,133 @@
       }
 
       // Detecta se já está rodando como app instalado (standalone)
-      var isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+      function isStandaloneNow() {
+        return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+      }
+
+      var isStandalone = isStandaloneNow();
       var DISMISS_KEY = 'lmc_gestao_install_dismissed_v1';
       var wasDismissed = false;
       try { wasDismissed = localStorage.getItem(DISMISS_KEY) === '1'; } catch (e) {}
 
-      if (isStandalone || wasDismissed) return;
-
-      // Android / Chrome / Edge: beforeinstallprompt
       var deferredPrompt = null;
+      var lastAppSource = null;
       var androidBanner = document.getElementById('androidInstallBanner');
       var btnInstall = document.getElementById('btnInstallNow');
       var btnDismissAndroid = document.getElementById('btnDismissAndroid');
+      var iosBanner = document.getElementById('iosInstallBanner');
+      var btnDismissIos = document.getElementById('btnDismissIos');
 
+      var ua = window.navigator.userAgent || '';
+      var isIos = /iPhone|iPad|iPod/i.test(ua);
+      var isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS/i.test(ua);
+
+      function broadcastPwaState(targetWin) {
+        var msg = {
+          type: 'LMC_PWA_STATE',
+          standalone: isStandaloneNow(),
+          canPrompt: Boolean(deferredPrompt)
+        };
+        try {
+          if (targetWin && typeof targetWin.postMessage === 'function') {
+            targetWin.postMessage(msg, '*');
+          }
+        } catch (e) {}
+        try {
+          if (lastAppSource && lastAppSource !== targetWin && typeof lastAppSource.postMessage === 'function') {
+            lastAppSource.postMessage(msg, '*');
+          }
+        } catch (e) {}
+        try {
+          if (frame && frame.contentWindow && frame.contentWindow !== targetWin && frame.contentWindow !== lastAppSource) {
+            frame.contentWindow.postMessage(msg, '*');
+          }
+        } catch (e) {}
+      }
+
+      async function dispararInstalacao(sourceWin, fromDirectBannerClick) {
+        if (isStandaloneNow()) {
+          broadcastPwaState(sourceWin);
+          return;
+        }
+        if (deferredPrompt) {
+          try {
+            androidBanner.classList.remove('show');
+            await deferredPrompt.prompt();
+            var choice = await deferredPrompt.userChoice;
+            if (choice && choice.outcome === 'accepted') {
+              isStandalone = true;
+            }
+            deferredPrompt = null;
+            broadcastPwaState(sourceWin);
+          } catch (err) {
+            // Navegador bloqueou prompt() via postMessage cross-origin:
+            // mantém deferredPrompt intacto e exibe o banner dourado 1st-party (onde o clique sempre abre o instalador nativo)
+            if (!fromDirectBannerClick) {
+              androidBanner.classList.add('show');
+            } else {
+              var targetErr = sourceWin || lastAppSource || (frame && frame.contentWindow);
+              try {
+                if (targetErr && typeof targetErr.postMessage === 'function') {
+                  targetErr.postMessage({ type: 'LMC_INSTALL_FALLBACK' }, '*');
+                }
+              } catch (e2) {}
+            }
+          }
+          return;
+        }
+        if (isIos && isSafari) {
+          iosBanner.classList.add('show');
+          return;
+        }
+        // Navegador sem beforeinstallprompt disponível no momento: instrui o app a exibir o guia adaptado (PC/Android/iOS)
+        var target = sourceWin || lastAppSource || (frame && frame.contentWindow);
+        try {
+          if (target && typeof target.postMessage === 'function') {
+            target.postMessage({ type: 'LMC_INSTALL_FALLBACK' }, '*');
+          }
+        } catch (e) {}
+      }
+
+      // Ponte bidirecional com o app Apps Script (suporta iframe aninhado via event.source)
+      window.addEventListener('message', function (ev) {
+        var data = ev && ev.data;
+        if (!data || typeof data !== 'object') return;
+        if (data.type === 'LMC_PWA_PING') {
+          if (ev.source) lastAppSource = ev.source;
+          broadcastPwaState(ev.source);
+        } else if (data.type === 'LMC_REQUEST_INSTALL') {
+          if (ev.source) lastAppSource = ev.source;
+          dispararInstalacao(ev.source);
+        }
+      });
+
+      frame.addEventListener('load', function () {
+        broadcastPwaState(null);
+      });
+
+      window.addEventListener('appinstalled', function () {
+        isStandalone = true;
+        deferredPrompt = null;
+        androidBanner.classList.remove('show');
+        iosBanner.classList.remove('show');
+        broadcastPwaState(null);
+      });
+
+      // Android / PC Chrome / Edge: beforeinstallprompt
       window.addEventListener('beforeinstallprompt', function (e) {
         e.preventDefault();
         deferredPrompt = e;
-        setTimeout(function () {
-          if (deferredPrompt) androidBanner.classList.add('show');
-        }, 1800);
+        broadcastPwaState(null);
+        if (!isStandalone && !wasDismissed) {
+          setTimeout(function () {
+            if (deferredPrompt && !isStandaloneNow()) androidBanner.classList.add('show');
+          }, 1800);
+        }
       });
 
       btnInstall.addEventListener('click', function () {
-        if (!deferredPrompt) return;
-        androidBanner.classList.remove('show');
-        deferredPrompt.prompt();
-        deferredPrompt.userChoice.finally(function () {
-          deferredPrompt = null;
-        });
+        dispararInstalacao(null, true);
       });
 
       btnDismissAndroid.addEventListener('click', function () {
@@ -276,17 +375,14 @@
         try { localStorage.setItem(DISMISS_KEY, '1'); } catch (e) {}
       });
 
-      // iOS Safari: mostra guia curto
-      var ua = window.navigator.userAgent || '';
-      var isIos = /iPhone|iPad|iPod/i.test(ua);
-      var isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS/i.test(ua);
-      if (isIos && isSafari) {
-        var iosBanner = document.getElementById('iosInstallBanner');
+      btnDismissIos.addEventListener('click', function () {
+        iosBanner.classList.remove('show');
+        try { localStorage.setItem(DISMISS_KEY, '1'); } catch (e) {}
+      });
+
+      // iOS Safari: mostra guia curto na primeira visita fora do modo standalone
+      if (!isStandalone && !wasDismissed && isIos && isSafari) {
         setTimeout(function () { iosBanner.classList.add('show'); }, 2200);
-        document.getElementById('btnDismissIos').addEventListener('click', function () {
-          iosBanner.classList.remove('show');
-          try { localStorage.setItem(DISMISS_KEY, '1'); } catch (e) {}
-        });
       }
     })();
   </script>

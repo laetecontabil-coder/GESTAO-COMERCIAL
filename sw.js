@@ -1,5 +1,5 @@
 /* Service Worker — LMC Gestão Comercial (PWA Wrapper) */
-const CACHE_NAME = 'lmc-gestao-pwa-v1';
+const CACHE_NAME = 'lmc-gestao-pwa-v3';
 const SHELL_ASSETS = [
   './',
   './index.html',
