@@ -1,5 +1,5 @@
 /* Service Worker — LMC Gestão Comercial (PWA Wrapper) */
-const CACHE_NAME = 'lmc-gestao-pwa-v3';
+const CACHE_NAME = 'lmc-gestao-pwa-v4';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -13,7 +13,9 @@ const SHELL_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
+      .then((cache) => Promise.all(
+        SHELL_ASSETS.map((url) => cache.add(url).catch(() => null))
+      ))
       .then(() => self.skipWaiting())
   );
 });

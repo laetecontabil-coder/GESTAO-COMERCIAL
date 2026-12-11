@@ -233,11 +233,35 @@
       // Fallback de segurança para nunca travar a splash
       setTimeout(hideSplash, 7000);
 
-      // Service Worker
+      // Registra Service Worker imediatamente (sem esperar o iframe lento terminar o load)
+      var swRegistered = false;
+      var swErrorMsg = '';
       if ('serviceWorker' in navigator) {
-        window.addEventListener('load', function () {
-          navigator.serviceWorker.register('./sw.js').catch(function () {});
-        });
+        navigator.serviceWorker.register('./sw.js', { scope: './' })
+          .then(function () { swRegistered = true; })
+          .catch(function (err) { swErrorMsg = err && err.message ? err.message : String(err); });
+      }
+
+      async function diagnosticarPwa() {
+        var faltando = [];
+        var arquivos = ['manifest.json', 'icon-192.png', 'icon-512.png'];
+        for (var i = 0; i < arquivos.length; i++) {
+          try {
+            var r = await fetch('./' + arquivos[i], { cache: 'no-store' });
+            if (!r.ok) faltando.push(arquivos[i]);
+          } catch (e) {
+            faltando.push(arquivos[i]);
+          }
+        }
+        return {
+          origin: window.location.origin,
+          href: window.location.href,
+          isHttps: window.location.protocol === 'https:',
+          swRegistered: swRegistered || Boolean(navigator.serviceWorker && navigator.serviceWorker.controller),
+          swError: swErrorMsg,
+          missingFiles: faltando,
+          hasPrompt: Boolean(deferredPrompt)
+        };
       }
 
       // Detecta se já está rodando como app instalado (standalone)
@@ -320,11 +344,12 @@
           iosBanner.classList.add('show');
           return;
         }
-        // Navegador sem beforeinstallprompt disponível no momento: instrui o app a exibir o guia adaptado (PC/Android/iOS)
+        // Navegador sem beforeinstallprompt disponível no momento: envia diagnóstico para o modal
+        var diag = await diagnosticarPwa();
         var target = sourceWin || lastAppSource || (frame && frame.contentWindow);
         try {
           if (target && typeof target.postMessage === 'function') {
-            target.postMessage({ type: 'LMC_INSTALL_FALLBACK' }, '*');
+            target.postMessage({ type: 'LMC_INSTALL_FALLBACK', diag: diag }, '*');
           }
         } catch (e) {}
       }
